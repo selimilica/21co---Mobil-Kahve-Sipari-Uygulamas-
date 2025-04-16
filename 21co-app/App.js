@@ -116,7 +116,7 @@ const store = configureStore({
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
-// Admin e-posta listesi - gerçek uygulamada Firestore'da saklanmalı
+// Admin e-posta listesi
 const ADMIN_EMAILS = ['31@gmail.com', 'osman@gmail.con'];
 
 function TabNavigator() {
