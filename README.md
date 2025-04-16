@@ -88,3 +88,7 @@ npm run dev
 
 ## Lisans
 Bu proje MIT lisansı altında lisanslanmıştır. Detaylar için [LICENSE](LICENSE) dosyasına bakın.
+
+
+## Problemler:
+Admina panelinde acces kısıtlı değil şu an. 
