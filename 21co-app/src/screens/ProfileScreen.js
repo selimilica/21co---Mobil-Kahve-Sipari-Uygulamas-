@@ -8,23 +8,29 @@ import {
   Image,
   Alert,
   ActivityIndicator,
-  FlatList
+  FlatList,
+  TextInput
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useDispatch } from 'react-redux';
-import { signOut } from 'firebase/auth';
+import { signOut, updateProfile } from 'firebase/auth';
 import { auth, db } from '../firebase/firebaseConfig';
 import { doc, getDoc, collection, query, where, orderBy, onSnapshot, updateDoc, Timestamp } from 'firebase/firestore';
 
 const ProfileScreen = ({ navigation }) => {
   const [profileImage, setProfileImage] = useState(require('../../assets/profile-placeholder.png'));
   const [userData, setUserData] = useState(null);
+  const [editMode, setEditMode] = useState(false);
+  const [formData, setFormData] = useState({ name: '', phone: '' });
+  const [updating, setUpdating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [orderHistory, setOrderHistory] = useState([]);
   const [pendingOrders, setPendingOrders] = useState([]);
   const [completedOrders, setCompletedOrders] = useState([]);
   const [showCompletedOrders, setShowCompletedOrders] = useState(false);
+  const [userOrdersLoaded, setUserOrdersLoaded] = useState(false);
+  const [pendingOrdersFromQuery, setPendingOrdersFromQuery] = useState([]);
   const dispatch = useDispatch();
 
   useEffect(() => {
@@ -33,25 +39,18 @@ const ProfileScreen = ({ navigation }) => {
         setLoading(true);
         const currentUser = auth.currentUser;
         if (currentUser) {
-          // Kullanıcı bilgilerini getir
           const userDocRef = doc(db, "users", currentUser.uid);
           const userDoc = await getDoc(userDocRef);
-          
           if (userDoc.exists()) {
-            const userData = userDoc.data();
-            setUserData(userData);
-            
-            // Profil fotoğrafını ayarla (eğer varsa)
-            if (userData.profilePhoto) {
-              setProfileImage({ uri: userData.profilePhoto });
+            const data = userDoc.data();
+            setUserData(data);
+            setFormData({ name: data.name || '', phone: data.phone || '' });
+            if (data.profilePhoto) {
+              setProfileImage({ uri: data.profilePhoto });
             }
           } else {
-            // Kullanıcı verisi bulunamadı, temel bilgileri auth'tan al
-            setUserData({
-              name: currentUser.displayName || 'Kullanıcı',
-              email: currentUser.email,
-              phone: ''
-            });
+            setUserData({ name: currentUser.displayName||'Kullanıcı', email: currentUser.email, phone: '' });
+            setFormData({ name: currentUser.displayName||'', phone: '' });
           }
           
           // Sipariş geçmişini gerçek zamanlı dinle
@@ -124,8 +123,9 @@ const ProfileScreen = ({ navigation }) => {
             });
             
             setOrderHistory(orders);
-            setPendingOrders(pending);
+            setPendingOrdersFromQuery(pending);
             setCompletedOrders(completed);
+            setUserOrdersLoaded(true);
             console.log("Sipariş geçmişi yüklendi, sipariş sayısı:", orders.length);
           });
 
@@ -141,6 +141,126 @@ const ProfileScreen = ({ navigation }) => {
     
     fetchUserData();
   }, []);
+
+  // Tüm bekleyen siparişler içinde kullanıcının konumunu ve tahmini bekleme süresini hesapla
+  useEffect(() => {
+    // Kullanıcının siparişleri yüklenmeden işlem yapma
+    if (!userOrdersLoaded) return;
+    
+    // Kullanıcının kendi bekleyen siparişleri
+    const userPendingOrders = pendingOrdersFromQuery.filter(
+      order => order.status === 'pending'
+    );
+    
+    console.log("Kullanıcının bekleyen siparişleri:", userPendingOrders.length);
+    
+    // Eğer kullanıcının bekleyen siparişi yoksa, boş liste ve işlemi bitir
+    if (userPendingOrders.length === 0) {
+      setPendingOrders([]);
+      return;
+    }
+
+    const user = auth.currentUser;
+    if (!user) return;
+
+    const pendingQueueQuery = query(
+      collection(db, 'orders'),
+      where('status', '==', 'pending'),
+      orderBy('timestamp', 'asc')
+    );
+
+    const unsubscribeQueue = onSnapshot(pendingQueueQuery, (snapshot) => {
+      const allPending = [];
+      let position = -1;
+      
+      console.log("Tüm bekleyen siparişler toplam:", snapshot.size);
+      
+      // forEach ile index gelmiyor, manuel index oluştur
+      let manualIndex = 0;
+      snapshot.forEach((doc) => {
+        const data = doc.data();
+        console.log(`Sipariş inceleniyor [${manualIndex}]: ${doc.id}, userId: ${data.userId}`);
+        allPending.push({ id: doc.id, ...data });
+        if (data.userId === user.uid) {
+          position = manualIndex;
+          console.log("Kullanıcının siparişi bulundu, pozisyon:", manualIndex);
+        }
+        manualIndex++;
+      });
+
+      if (position >= 0) {
+        // 1-index pozisyon (1. sıradan başlar)
+        const queuePosition = position + 1;
+        // Önceki sipariş sayısına göre bekleme süresi (30 sn her siparişte)
+        const waitTimeSec = (queuePosition - 1) * 30;
+        const minutes = Math.floor(waitTimeSec / 60);
+        const seconds = waitTimeSec % 60;
+        
+        // Firestore'dan gelen kullanıcıya ait sipariş
+        const firestoreOrder = allPending[position];
+        
+        // Kullanıcının kendi veritabanından çektiği sipariş (UI bilgileri var)
+        const userLocalOrder = userPendingOrders.find(
+          o => o.id === firestoreOrder.id
+        ) || firestoreOrder;
+        
+        const userOrder = {
+          ...userLocalOrder,
+          queuePosition,
+          estimatedWaitTime: `${minutes} dk ${seconds} sn`
+        };
+        
+        console.log("Kullanıcının siparişi bilgileri:", {
+          id: userOrder.id,
+          position: queuePosition,
+          estimatedWaitTime: userOrder.estimatedWaitTime
+        });
+        
+        setPendingOrders([userOrder]);
+      } else {
+        console.log("Kullanıcının bekleyen siparişi bulunamadı");
+        
+        // Test amaçlı: Bekleyen sipariş yoksa bile örnek bir sipariş göster
+        if (pendingOrdersFromQuery.length > 0) {
+          // Kullanıcının mevcut siparişlerinden herhangi biri varsa onu göster
+          const testOrder = {
+            ...pendingOrdersFromQuery[0],
+            status: 'pending', // Statüyü pending olarak zorla
+            queuePosition: 1,  // İlk sırada
+            estimatedWaitTime: '0 dk 0 sn'
+          };
+          setPendingOrders([testOrder]);
+        } else {
+          // Hiç sipariş yoksa boş liste
+          setPendingOrders([]);
+        }
+      }
+    }, (err) => {
+      console.error('Kuyruk siparişleri dinlenirken hata:', err);
+    });
+
+    return () => unsubscribeQueue();
+  }, [userOrdersLoaded, pendingOrdersFromQuery]);
+
+  const handleUpdateProfile = async () => {
+    if (!formData.name.trim()) {
+      return Alert.alert('Hata','İsim alanı boş olamaz.');
+    }
+    setUpdating(true);
+    try {
+      const user = auth.currentUser;
+      const userRef = doc(db,'users', user.uid);
+      await updateDoc(userRef, { name: formData.name.trim(), phone: formData.phone.trim(), updatedAt: new Date() });
+      await updateProfile(user, { displayName: formData.name.trim() });
+      setEditMode(false);
+      Alert.alert('Başarılı','Bilgiler güncellendi.');
+    } catch (err) {
+      console.error(err);
+      Alert.alert('Hata','Güncelleme sırasında bir hata oluştu.');
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   const handleLogout = async () => {
     try {
@@ -272,6 +392,14 @@ const ProfileScreen = ({ navigation }) => {
     const isReady = item.status === 'ready';
     const isPending = item.status === 'pending';
     
+    // Debug için konsola yazdırma
+    console.log("Sipariş bilgileri:", {
+      id: item.id,
+      status: item.status,
+      queuePosition: item.queuePosition,
+      estimatedWaitTime: item.estimatedWaitTime
+    });
+    
     return (
       <View style={styles.orderItem}>
         <View style={styles.orderHeader}>
@@ -307,6 +435,13 @@ const ProfileScreen = ({ navigation }) => {
               <Text style={styles.pickupButtonText}>Siparişimi Aldım</Text>
             </TouchableOpacity>
           )}
+          {/* Bekleyen sipariş için sıra pozisyonu ve tahmini bekleme süresi */}
+          {isPending && item.queuePosition && item.estimatedWaitTime && (
+            <View style={styles.queueInfo}>
+              <Text style={styles.queueText}>Sıradaki konum: {item.queuePosition}</Text>
+              <Text style={styles.queueText}>Tahmini bekleme: {item.estimatedWaitTime}</Text>
+            </View>
+          )}
         </View>
       </View>
     );
@@ -315,87 +450,97 @@ const ProfileScreen = ({ navigation }) => {
   return (
     <ScrollView style={styles.container}>
       {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#2C3E50" />
-        </View>
+        <View style={styles.loadingContainer}><ActivityIndicator size="large" color="#2C3E50"/></View>
       ) : (
-        <>
-          <View style={styles.header}>
-            <TouchableOpacity onPress={pickImage}>
-              <Image 
-                source={profileImage} 
-                style={styles.headerLogo}
-                resizeMode="cover"
-              />
-              <View style={styles.changePhotoButton}>
-                <Text style={styles.changePhotoText}>Değiştir</Text>
+        editMode ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Profil Bilgilerini Düzenle</Text>
+            <TextInput style={styles.input} value={formData.name} onChangeText={t=>setFormData({...formData,name:t})} placeholder="İsim Soyisim"/>
+            <TextInput style={styles.input} value={formData.phone} onChangeText={t=>setFormData({...formData,phone:t})} placeholder="Telefon" keyboardType="phone-pad"/>
+            <TextInput style={[styles.input,styles.disabledInput]} value={userData?.email||''} editable={false}/>
+            <View style={styles.buttonRow}>
+              <TouchableOpacity style={[styles.button,styles.cancelButton]} onPress={()=>setEditMode(false)} disabled={updating}><Text style={styles.buttonText}>İptal</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.button,styles.saveButton]} onPress={handleUpdateProfile} disabled={updating}>{updating?<ActivityIndicator color="white"/>:<Text style={styles.buttonText}>Kaydet</Text>}</TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <>
+            <View style={styles.header}>
+              <TouchableOpacity onPress={pickImage}>
+                <Image 
+                  source={profileImage} 
+                  style={styles.headerLogo}
+                  resizeMode="cover"
+                />
+              </TouchableOpacity>
+              <View style={styles.userInfo}>
+                <Text style={styles.name}>{userData?.name || 'Kullanıcı'}</Text>
+                <Text style={styles.email}>{userData?.email || ''}</Text>
               </View>
-            </TouchableOpacity>
-            <View style={styles.userInfo}>
-              <Text style={styles.name}>{userData?.name || 'Kullanıcı'}</Text>
-              <Text style={styles.email}>{userData?.email || ''}</Text>
             </View>
-          </View>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Hesap Bilgileri</Text>
-            <View style={styles.accountInfoItem}>
-              <Text style={styles.accountInfoLabel}>Ad Soyad:</Text>
-              <Text style={styles.accountInfoValue}>{userData?.name || 'Kullanıcı'}</Text>
-            </View>
-            <View style={styles.accountInfoItem}>
-              <Text style={styles.accountInfoLabel}>E-posta:</Text>
-              <Text style={styles.accountInfoValue}>{userData?.email || ''}</Text>
-            </View>
-            <View style={styles.accountInfoItem}>
-              <Text style={styles.accountInfoLabel}>Telefon:</Text>
-              <Text style={styles.accountInfoValue}>{userData?.phone || 'Belirtilmemiş'}</Text>
-            </View>
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Siparişlerim</Text>
-            {pendingOrders.length === 0 ? (
-              <Text style={styles.emptyText}>Aktif siparişiniz bulunmuyor.</Text>
-            ) : (
-              <FlatList
-                data={pendingOrders}
-                renderItem={renderOrderItem}
-                keyExtractor={(item) => item.id}
-                scrollEnabled={false}
-              />
-            )}
-          </View>
-
-          <TouchableOpacity 
-            style={styles.showOrdersButton}
-            onPress={toggleCompletedOrders}
-          >
-            <Text style={styles.showOrdersButtonText}>
-              {showCompletedOrders ? 'Eski Siparişleri Gizle' : 'Eski Siparişleri Göster'}
-            </Text>
-          </TouchableOpacity>
-
-          {showCompletedOrders && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Eski Siparişlerim</Text>
-              {completedOrders.length === 0 ? (
-                <Text style={styles.emptyText}>Eski siparişiniz bulunmuyor.</Text>
+              <Text style={styles.sectionTitle}>Hesap Bilgileri</Text>
+              <View style={styles.accountInfoItem}>
+                <Text style={styles.accountInfoLabel}>Ad Soyad:</Text>
+                <Text style={styles.accountInfoValue}>{userData?.name || 'Kullanıcı'}</Text>
+              </View>
+              <View style={styles.accountInfoItem}>
+                <Text style={styles.accountInfoLabel}>E-posta:</Text>
+                <Text style={styles.accountInfoValue}>{userData?.email || ''}</Text>
+              </View>
+              <View style={styles.accountInfoItem}>
+                <Text style={styles.accountInfoLabel}>Telefon:</Text>
+                <Text style={styles.accountInfoValue}>{userData?.phone || 'Belirtilmemiş'}</Text>
+              </View>
+            </View>
+
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Siparişlerim</Text>
+              {pendingOrders.length === 0 ? (
+                <Text style={styles.emptyText}>Aktif siparişiniz bulunmuyor.</Text>
               ) : (
                 <FlatList
-                  data={completedOrders}
+                  data={pendingOrders}
                   renderItem={renderOrderItem}
                   keyExtractor={(item) => item.id}
                   scrollEnabled={false}
                 />
               )}
             </View>
-          )}
 
-          <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-            <Text style={styles.logoutButtonText}>Çıkış Yap</Text>
-          </TouchableOpacity>
-        </>
+            <TouchableOpacity 
+              style={styles.showOrdersButton}
+              onPress={toggleCompletedOrders}
+            >
+              <Text style={styles.showOrdersButtonText}>Eski Siparişleri Göster</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.editProfileButton} onPress={()=>setEditMode(true)}>
+              <Text style={styles.editProfileButtonText}>Profil Bilgilerini Değiştir</Text>
+            </TouchableOpacity>
+
+            {showCompletedOrders && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Eski Siparişlerim</Text>
+                {completedOrders.length === 0 ? (
+                  <Text style={styles.emptyText}>Eski siparişiniz bulunmuyor.</Text>
+                ) : (
+                  <FlatList
+                    data={completedOrders}
+                    renderItem={renderOrderItem}
+                    keyExtractor={(item) => item.id}
+                    scrollEnabled={false}
+                  />
+                )}
+              </View>
+            )}
+
+            <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+              <Text style={styles.logoutButtonText}>Çıkış Yap</Text>
+            </TouchableOpacity>
+          </>
+        )
       )}
     </ScrollView>
   );
@@ -420,20 +565,6 @@ const styles = StyleSheet.create({
     height: 80,
     marginRight: 15,
     borderRadius: 40,
-  },
-  changePhotoButton: {
-    position: 'absolute',
-    bottom: 0,
-    right: 15,
-    backgroundColor: 'rgba(44, 62, 80, 0.7)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  changePhotoText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '600',
   },
   userInfo: {
     flex: 1,
@@ -595,6 +726,64 @@ const styles = StyleSheet.create({
   pickupButtonText: {
     color: '#FFFFFF',
     fontWeight: 'bold',
+  },
+  editProfileButton: {
+    backgroundColor: '#2C3E50',
+    borderRadius: 4,
+    padding: 12,
+    alignItems: 'center',
+    margin: 15,
+  },
+  editProfileButtonText: {
+    color: '#FFFFFF',
+    fontWeight: 'bold',
+  },
+  input: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    borderRadius: 4,
+    padding: 10,
+    marginBottom: 10,
+  },
+  disabledInput: {
+    backgroundColor: '#F0F0F0',
+  },
+  buttonRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  button: {
+    backgroundColor: '#2C3E50',
+    borderRadius: 4,
+    padding: 12,
+    alignItems: 'center',
+  },
+  buttonText: {
+    color: '#FFFFFF',
+    fontWeight: 'bold',
+  },
+  cancelButton: {
+    backgroundColor: '#E74C3C',
+  },
+  saveButton: {
+    backgroundColor: '#27AE60',
+  },
+  queueInfo: {
+    marginTop: 10,
+    padding: 10,
+    backgroundColor: '#F8F9FA',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#E1E8ED',
+    marginTop: 8,
+  },
+  queueText: {
+    color: '#2C3E50',
+    fontSize: 15,
+    fontWeight: '500',
+    marginBottom: 4,
   },
 });
 

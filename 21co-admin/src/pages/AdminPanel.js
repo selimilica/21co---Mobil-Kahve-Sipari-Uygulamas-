@@ -96,17 +96,17 @@ const AdminPanel = () => {
     let ordersQuery;
     
     if (tabValue === 0) {
-      // Hazırlanması gereken siparişleri dinle (pending)
+      // Hazırlanması gereken siparişleri dinle (pending ve ready)
       ordersQuery = query(
         collection(db, 'orders'),
-        where('status', '==', 'pending'),
+        where('status', 'in', ['pending', 'ready']),
         orderBy('timestamp', 'asc')
       );
     } else {
-      // Tamamlanmış ve iptal edilmiş siparişleri dinle (non-pending)
+      // Tamamlanmış, iptal edilmiş ve gecikmiş siparişleri dinle (completed, cancelled, delayed)
       ordersQuery = query(
         collection(db, 'orders'),
-        where('status', 'in', ['ready', 'completed', 'cancelled', 'delayed']),
+        where('status', 'in', ['completed', 'cancelled', 'delayed']),
         orderBy('timestamp', 'desc')
       );
     }
@@ -204,6 +204,20 @@ const AdminPanel = () => {
       }
 
       setSnackbar({ open: true, message: 'Sipariş hazır olarak işaretlendi', severity: 'success' });
+    } catch (error) {
+      console.error('Sipariş durumu güncellenirken hata:', error);
+      setSnackbar({ open: true, message: 'Sipariş durumu güncellenirken bir hata oluştu', severity: 'error' });
+    }
+  };
+
+  const handleMarkAsCompleted = async (orderId) => {
+    try {
+      const orderRef = doc(db, 'orders', orderId);
+      await updateDoc(orderRef, {
+        status: 'completed',
+        completedAt: Timestamp.now() // Opsiyonel: Tamamlanma zamanını kaydet
+      });
+      setSnackbar({ open: true, message: 'Sipariş tamamlandı olarak işaretlendi', severity: 'success' });
     } catch (error) {
       console.error('Sipariş durumu güncellenirken hata:', error);
       setSnackbar({ open: true, message: 'Sipariş durumu güncellenirken bir hata oluştu', severity: 'error' });
@@ -476,6 +490,16 @@ const AdminPanel = () => {
             İptal
           </Button>
         </>
+      )}
+      {order.status === 'ready' && (
+        <Button
+          variant="contained"
+          color="success"
+          startIcon={<CheckCircle />}
+          onClick={() => handleMarkAsCompleted(order.id)}
+        >
+          Tamamlandı
+        </Button>
       )}
     </ButtonGroup>
   );
