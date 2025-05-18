@@ -146,21 +146,39 @@ const ProfileScreen = ({ navigation }) => {
     // Kullanıcının siparişleri yüklenmeden işlem yapma
     if (!userOrdersLoaded) return;
     
-    // Kullanıcının kendi bekleyen siparişleri
-    const userPendingOrders = pendingOrdersFromQuery.filter(
-      order => order.status === 'pending'
-    );
+    // Kullanıcının bekleyen ve hazır siparişleri
+    const userActiveOrders = pendingOrdersFromQuery;
     
-    console.log("Kullanıcının bekleyen siparişleri:", userPendingOrders.length);
+    console.log("Kullanıcının aktif siparişleri:", userActiveOrders.length);
     
-    // Eğer kullanıcının bekleyen siparişi yoksa, boş liste ve işlemi bitir
-    if (userPendingOrders.length === 0) {
+    // Eğer kullanıcının aktif siparişi yoksa, boş liste ve işlemi bitir
+    if (userActiveOrders.length === 0) {
       setPendingOrders([]);
       return;
     }
 
+    // Sadece bekleyen (pending) siparişler için kuyruk bilgisi hesapla
+    const userPendingOrders = userActiveOrders.filter(
+      order => order.status === 'pending'
+    );
+
+    // Hazır (ready) siparişleri ayrıca işaretliyoruz
+    const userReadyOrders = userActiveOrders.filter(
+      order => order.status === 'ready'
+    ).map(order => ({
+      ...order,
+      queuePosition: null,
+      estimatedWaitTime: null
+    }));
+
     const user = auth.currentUser;
     if (!user) return;
+
+    // Eğer bekleyen sipariş yoksa kuyruk hesaplamaya gerek yok
+    if (userPendingOrders.length === 0) {
+      setPendingOrders([...userReadyOrders]);
+      return;
+    }
 
     const pendingQueueQuery = query(
       collection(db, 'orders'),
@@ -222,10 +240,12 @@ const ProfileScreen = ({ navigation }) => {
           userOrders.push(userOrder);
         });
         
-        setPendingOrders(userOrders);
+        // Hem bekleyen hem de hazır siparişleri birleştir
+        setPendingOrders([...userOrders, ...userReadyOrders]);
       } else {
         console.log("Kullanıcının bekleyen siparişi bulunamadı");
-        setPendingOrders([]);
+        // Hazır siparişler varsa onları göster
+        setPendingOrders([...userReadyOrders]);
       }
     }, (err) => {
       console.error('Kuyruk siparişleri dinlenirken hata:', err);
