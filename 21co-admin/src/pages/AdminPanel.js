@@ -491,16 +491,6 @@ const AdminPanel = () => {
           </Button>
         </>
       )}
-      {order.status === 'ready' && (
-        <Button
-          variant="contained"
-          color="success"
-          startIcon={<CheckCircle />}
-          onClick={() => handleMarkAsCompleted(order.id)}
-        >
-          Tamamlandı
-        </Button>
-      )}
     </ButtonGroup>
   );
 
