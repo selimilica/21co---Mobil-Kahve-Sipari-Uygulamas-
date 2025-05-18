@@ -135,10 +135,6 @@ dist
 .yarn/install-state.gz
 .pnp.*
 
-# Firebase config
-21co-app/src/firebase/firebaseConfig.js
-backend/firebase/firebaseConfig.js
-
 # Expo
 .expo/
 dist/

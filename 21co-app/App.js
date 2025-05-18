@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from './src/firebase/firebaseConfig';
 import { ActivityIndicator, View, StyleSheet } from 'react-native';
+import { AuthProvider } from './src/contexts/AuthContext';
 
 // Ekranları içe aktaralım
 import LoginScreen from './src/screens/LoginScreen';
@@ -17,6 +18,7 @@ import CartScreen from './src/screens/CartScreen';
 import RegisterScreen from './src/screens/RegisterScreen';
 import PaymentScreen from './src/screens/PaymentScreen';
 import AdminOrdersScreen from './src/screens/AdminOrdersScreen';
+import AdminReadyOrdersScreen from './src/screens/AdminReadyOrdersScreen';
 
 // Redux store'u oluşturalım
 const store = configureStore({
@@ -125,7 +127,7 @@ function TabNavigator() {
   
   return (
     <Tab.Navigator
-      initialRouteName="ProfileTab"
+      initialRouteName="MenuTab"
       screenOptions={({ route }) => ({
         tabBarIcon: ({ focused, color, size }) => {
           let iconName;
@@ -153,7 +155,7 @@ function TabNavigator() {
       {isAdmin && (
         <Tab.Screen 
           name="AdminTab" 
-          component={AdminOrdersScreen} 
+          component={AdminTabNavigator} 
           options={{ 
             title: 'Admin Panel',
             tabBarBadge: '!', // Bildirim gibi dikkat çekmesi için
@@ -165,8 +167,45 @@ function TabNavigator() {
   );
 }
 
+// Admin Tab Navigator
+const AdminTab = createBottomTabNavigator();
+const AdminTabNavigator = () => {
+  return (
+    <AdminTab.Navigator
+      screenOptions={({ route }) => ({
+        tabBarIcon: ({ focused, color, size }) => {
+          let iconName;
+
+          if (route.name === 'Bekleyen') {
+            iconName = focused ? 'hourglass' : 'hourglass-outline';
+          } else if (route.name === 'Hazır') {
+            iconName = focused ? 'checkmark-circle' : 'checkmark-circle-outline';
+          }
+
+          // You can return any component that you like here!
+          return <Ionicons name={iconName} size={size} color={color} />;
+        },
+        tabBarActiveTintColor: '#2C3E50',
+        tabBarInactiveTintColor: 'gray',
+        tabBarStyle: { paddingBottom: 5, height: 60 }
+      })}
+    >
+      <AdminTab.Screen 
+        name="Bekleyen" 
+        component={AdminOrdersScreen}
+        options={{ title: 'Bekleyen Siparişler' }}
+      />
+      <AdminTab.Screen 
+        name="Hazır" 
+        component={AdminReadyOrdersScreen}
+        options={{ title: 'Hazır Siparişler' }}
+      />
+    </AdminTab.Navigator>
+  );
+};
+
 // Uygulama başlatma ekranı bileşeni
-const LoadingScreen = () => (
+const SplashScreen = () => (
   <View style={styles.loadingContainer}>
     <ActivityIndicator size="large" color="#5D4037" />
   </View>
@@ -190,33 +229,37 @@ const App = () => {
   // Yükleme ekranını göster
   if (isLoading) {
     return (
-      <Provider store={store}>
-        <LoadingScreen />
-      </Provider>
+      <AuthProvider>
+        <Provider store={store}>
+          <SplashScreen />
+        </Provider>
+      </AuthProvider>
     );
   }
   
   return (
-    <Provider store={store}>
-      <NavigationContainer>
-        <Stack.Navigator screenOptions={{ headerShown: false }}>
-          {user ? (
-            // Kullanıcı giriş yapmışsa ana ekranları göster
-            <>
-              <Stack.Screen name="Main" component={TabNavigator} />
-              {/* Ödeme ekranı sadece giriş yapan kullanıcılar için */}
-              <Stack.Screen name="Payment" component={PaymentScreen} />
-            </>
-          ) : (
-            // Kullanıcı giriş yapmamışsa login ve kayıt ekranlarını göster
-            <>
-              <Stack.Screen name="Login" component={LoginScreen} />
-              <Stack.Screen name="Register" component={RegisterScreen} />
-            </>
-          )}
-        </Stack.Navigator>
-      </NavigationContainer>
-    </Provider>
+    <AuthProvider>
+      <Provider store={store}>
+        <NavigationContainer>
+          <Stack.Navigator screenOptions={{ headerShown: false }}>
+            {user ? (
+              // Kullanıcı giriş yapmışsa ana ekranları göster
+              <>
+                <Stack.Screen name="Main" component={TabNavigator} />
+                {/* Ödeme ekranı sadece giriş yapan kullanıcılar için */}
+                <Stack.Screen name="Payment" component={PaymentScreen} />
+              </>
+            ) : (
+              // Kullanıcı giriş yapmamışsa login ve kayıt ekranlarını göster
+              <>
+                <Stack.Screen name="Login" component={LoginScreen} />
+                <Stack.Screen name="Register" component={RegisterScreen} />
+              </>
+            )}
+          </Stack.Navigator>
+        </NavigationContainer>
+      </Provider>
+    </AuthProvider>
   );
 };
 

@@ -148,7 +148,7 @@ const AdminOrdersScreen = () => {
             <Text style={styles.orderDate}>{item.date}</Text>
           </View>
           <View style={styles.orderStatusContainer}>
-            <Text style={styles.orderStatus}>{item.status === 'pending' ? 'Bekliyor' : 'Hazır'}</Text>
+            <Text style={styles.orderStatus}>Bekliyor</Text>
           </View>
         </View>
         

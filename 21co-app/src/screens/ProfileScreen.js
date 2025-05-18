@@ -99,17 +99,16 @@ const ProfileScreen = ({ navigation }) => {
                 pending.push(orderItem);
 
                 // Eğer sipariş hazırsa ve 60 dakika geçmişse otomatik completed yap
-                if (orderData.status === 'ready' && orderData.readyTimestamp) {
-                  const readyTime = orderData.readyTimestamp.toDate();
+                if (orderData.status === 'ready' && orderData.readyAt) {
+                  const readyTime = orderData.readyAt.toDate();
                   const now = new Date();
                   const diffMinutes = (now - readyTime) / 1000 / 60;
                   
-                  if (diffMinutes > 60 && !orderData.autoCompletePending) {
+                  if (diffMinutes > 60 && !orderData.autoCompleted) {
                     updateDoc(doc.ref, {
                       status: 'completed',
                       completedAt: Timestamp.now(),
-                      autoCompleted: true,
-                      autoCompletePending: true
+                      autoCompleted: true
                     }).then(() => {
                       console.log(`Sipariş otomatik tamamlandı (60 dk): ${doc.id}`);
                     }).catch(error => {
@@ -117,7 +116,7 @@ const ProfileScreen = ({ navigation }) => {
                     });
                   }
                 }
-              } else if (orderData.status === 'completed') {
+              } else if (orderData.status === 'completed' || orderData.status === 'cancelled') {
                 completed.push(orderItem);
               }
             });
@@ -171,7 +170,7 @@ const ProfileScreen = ({ navigation }) => {
 
     const unsubscribeQueue = onSnapshot(pendingQueueQuery, (snapshot) => {
       const allPending = [];
-      let position = -1;
+      let userPositions = new Map(); // Kullanıcının tüm siparişlerinin pozisyonlarını tutacak
       
       console.log("Tüm bekleyen siparişler toplam:", snapshot.size);
       
@@ -182,58 +181,51 @@ const ProfileScreen = ({ navigation }) => {
         console.log(`Sipariş inceleniyor [${manualIndex}]: ${doc.id}, userId: ${data.userId}`);
         allPending.push({ id: doc.id, ...data });
         if (data.userId === user.uid) {
-          position = manualIndex;
+          userPositions.set(doc.id, manualIndex);
           console.log("Kullanıcının siparişi bulundu, pozisyon:", manualIndex);
         }
         manualIndex++;
       });
 
-      if (position >= 0) {
-        // 1-index pozisyon (1. sıradan başlar)
-        const queuePosition = position + 1;
-        // Önceki sipariş sayısına göre bekleme süresi (30 sn her siparişte)
-        const waitTimeSec = (queuePosition - 1) * 30;
-        const minutes = Math.floor(waitTimeSec / 60);
-        const seconds = waitTimeSec % 60;
+      if (userPositions.size > 0) {
+        // Kullanıcının tüm bekleyen siparişlerini işle
+        const userOrders = [];
         
-        // Firestore'dan gelen kullanıcıya ait sipariş
-        const firestoreOrder = allPending[position];
-        
-        // Kullanıcının kendi veritabanından çektiği sipariş (UI bilgileri var)
-        const userLocalOrder = userPendingOrders.find(
-          o => o.id === firestoreOrder.id
-        ) || firestoreOrder;
-        
-        const userOrder = {
-          ...userLocalOrder,
-          queuePosition,
-          estimatedWaitTime: `${minutes} dk ${seconds} sn`
-        };
-        
-        console.log("Kullanıcının siparişi bilgileri:", {
-          id: userOrder.id,
-          position: queuePosition,
-          estimatedWaitTime: userOrder.estimatedWaitTime
+        userPositions.forEach((position, orderId) => {
+          // 1-index pozisyon (1. sıradan başlar)
+          const queuePosition = position + 1;
+          // Önceki sipariş sayısına göre bekleme süresi (30 sn her siparişte)
+          const waitTimeSec = (queuePosition - 1) * 30;
+          const minutes = Math.floor(waitTimeSec / 60);
+          const seconds = waitTimeSec % 60;
+          
+          // Firestore'dan gelen kullanıcıya ait sipariş
+          const firestoreOrder = allPending[position];
+          
+          // Kullanıcının kendi veritabanından çektiği sipariş (UI bilgileri var)
+          const userLocalOrder = pendingOrdersFromQuery.find(
+            o => o.id === firestoreOrder.id
+          ) || firestoreOrder;
+          
+          const userOrder = {
+            ...userLocalOrder,
+            queuePosition,
+            estimatedWaitTime: `${minutes} dk ${seconds} sn`
+          };
+          
+          console.log("Kullanıcının siparişi bilgileri:", {
+            id: userOrder.id,
+            position: queuePosition,
+            estimatedWaitTime: userOrder.estimatedWaitTime
+          });
+          
+          userOrders.push(userOrder);
         });
         
-        setPendingOrders([userOrder]);
+        setPendingOrders(userOrders);
       } else {
         console.log("Kullanıcının bekleyen siparişi bulunamadı");
-        
-        // Test amaçlı: Bekleyen sipariş yoksa bile örnek bir sipariş göster
-        if (pendingOrdersFromQuery.length > 0) {
-          // Kullanıcının mevcut siparişlerinden herhangi biri varsa onu göster
-          const testOrder = {
-            ...pendingOrdersFromQuery[0],
-            status: 'pending', // Statüyü pending olarak zorla
-            queuePosition: 1,  // İlk sırada
-            estimatedWaitTime: '0 dk 0 sn'
-          };
-          setPendingOrders([testOrder]);
-        } else {
-          // Hiç sipariş yoksa boş liste
-          setPendingOrders([]);
-        }
+        setPendingOrders([]);
       }
     }, (err) => {
       console.error('Kuyruk siparişleri dinlenirken hata:', err);
