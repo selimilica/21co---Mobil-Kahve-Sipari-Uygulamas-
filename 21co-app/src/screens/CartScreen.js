@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -10,10 +10,28 @@ import {
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import { Ionicons } from '@expo/vector-icons';
+import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase/firebaseConfig';
 
 const CartScreen = ({ navigation }) => {
   const cart = useSelector((state) => state.cart);
   const dispatch = useDispatch();
+  const [pendingOrderCount, setPendingOrderCount] = useState(0);
+
+  // Bekleyen siparişleri dinle
+  useEffect(() => {
+    const qAllPending = query(
+      collection(db, 'orders'),
+      where('status', '==', 'pending'),
+      orderBy('timestamp', 'asc')
+    );
+
+    const unsubscribe = onSnapshot(qAllPending, (snapshot) => {
+      setPendingOrderCount(snapshot.size);
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   const handleRemoveItem = (item) => {
     dispatch({ type: 'REMOVE_FROM_CART', payload: { id: item.id } });
@@ -53,6 +71,25 @@ const CartScreen = ({ navigation }) => {
     );
   };
 
+  const getOrderStatusInfo = (count) => {
+    if (count >= 20) {
+      return {
+        text: 'Çok Yoğun',
+        color: '#E74C3C' // Kırmızı
+      };
+    } else if (count >= 10) {
+      return {
+        text: 'Ortalama Yoğun',
+        color: '#F1C40F' // Sarı
+      };
+    } else {
+      return {
+        text: 'Yoğun Değil',
+        color: '#4CAF50' // Yeşil
+      };
+    }
+  };
+
   return (
     <ScrollView style={styles.container}>
       <View style={styles.header}>
@@ -62,6 +99,15 @@ const CartScreen = ({ navigation }) => {
           resizeMode="contain"
         />
         <Text style={styles.headerTitle}>Sepetim</Text>
+        {/* Sipariş Durumu */}
+        <View style={[
+          styles.orderStatusContainer,
+          { backgroundColor: getOrderStatusInfo(pendingOrderCount).color }
+        ]}>
+          <Text style={styles.orderStatusText}>
+            {getOrderStatusInfo(pendingOrderCount).text}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.section}>
@@ -237,6 +283,21 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '600',
+  },
+  orderStatusContainer: {
+    position: 'absolute',
+    right: 16,
+    top: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    minWidth: 100,
+    alignItems: 'center',
+  },
+  orderStatusText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: 'bold',
   },
 });
 
