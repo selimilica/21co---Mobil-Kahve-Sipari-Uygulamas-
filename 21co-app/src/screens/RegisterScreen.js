@@ -74,34 +74,28 @@ const RegisterScreen = ({ navigation }) => {
           createdAt: Timestamp.now(),
         });
         console.log("Firestore kaydı tamamlandı");
+
+        // Timeout'u temizle
+        clearTimeout(timeoutId);
+        if (isTimeout) return;
+        
+        // Yükleme göstergesini kaldır
+        setLoading(false);
+        
+        // Başarılı kayıt mesajı göster
+        Alert.alert(
+          'Başarılı',
+          'Kayıt işlemi tamamlandı.',
+          [{ text: 'Tamam' }],
+          { cancelable: false }
+        );
+
       } catch (firestoreError) {
         // Firestore hatası olsa bile kullanıcı oluşturuldu, bu nedenle başarılı sayılabilir
         console.error("Firestore kaydı hatası:", firestoreError);
         console.log("Firestore kaydı başarısız oldu, ancak kullanıcı oluşturuldu");
       }
       
-      // Timeout'u temizle
-      clearTimeout(timeoutId);
-      if (isTimeout) return; // Timeout olduysa işlemi burada sonlandır
-      
-      // Başarılı kayıt sonrası çıkış yap (otomatik giriş olmaması için)
-      await signOut(auth);
-      
-      // Yükleme göstergesini kaldır
-      setLoading(false);
-      
-      // Başarılı kayıt mesajı göster
-      Alert.alert(
-        'Başarılı',
-        'Kayıt işlemi tamamlandı. Giriş yapabilirsiniz.',
-        [
-          {
-            text: 'Tamam',
-            onPress: () => navigation.navigate('Login')
-          },
-        ],
-        { cancelable: false }
-      );
     } catch (error) {
       // Timeout'u temizle
       clearTimeout(timeoutId);
